@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Decide whether ocr-review must skip its Approve + auto-merge arming steps.
+# Record whether a PR is under a merge hold (labels / human-disabled auto-merge).
+#
+# OCR review is advisory-only (WYREAI-2197): it never approves, never arms
+# auto-merge, and never merges. This script is retained so hold state is still
+# detected and logged after a clean OCR pass.
 #
 # Holds (either one is enough):
 #   (a) the PR carries a `hold` or `do-not-merge` label;
@@ -7,8 +11,8 @@
 #       is a User, not a bot), and since then no human has re-enabled it
 #       (`auto_merge_enabled` / `auto_squash_enabled` / `auto_rebase_enabled`
 #       by a User) and no `hold` / `do-not-merge` label has been removed.
-#       Bot re-arms (the OCR app's own `auto_squash_enabled`) never clear it —
-#       that re-arm on every push is exactly what this guards against.
+#       Bot re-arms (including historical OCR-app `auto_squash_enabled`) never
+#       clear it.
 #
 # The OCR review comments are posted by an earlier step and are unaffected.
 #
@@ -18,7 +22,7 @@
 #
 # Writes hold=true|false and reason=... to $GITHUB_OUTPUT (when set) and
 # prints them to stdout. Any failure to read labels/timeline fails CLOSED
-# (hold=true) so an API hiccup can never approve or arm a held PR.
+# (hold=true).
 set -uo pipefail
 
 PR_LABEL="PR #${PR_NUMBER:-?}"
@@ -31,9 +35,9 @@ emit() {
   echo "hold=${hold}"
   echo "reason=${reason}"
   if [[ "$hold" == "true" ]]; then
-    echo "::notice title=ocr-review merge hold::Skipping approve and auto-merge for ${PR_LABEL}: ${reason}"
+    echo "::notice title=ocr-review merge hold::Hold recorded for ${PR_LABEL}: ${reason}"
   else
-    echo "ocr-review: no merge hold on ${PR_LABEL}; approve and auto-merge may proceed."
+    echo "ocr-review: no merge hold on ${PR_LABEL} (OCR remains advisory; it never approves or auto-merges)."
   fi
   exit 0
 }
