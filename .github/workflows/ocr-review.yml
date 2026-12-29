@@ -4,6 +4,7 @@ name: OpenCodeReview
 # AI Foundry deployment (wyre-foundry-ocr, WYRE AI tenant / rg-foundry, the
 # same resource used by conduit's ocr-review.yml). Runs on every PR
 # open/sync, posts inline comments (or a sticky summary when clean).
+# Skips pull requests labeled hold or do-not-merge (case-insensitive).
 #
 # Advisory only (WYREAI-2197): this workflow never submits APPROVE or
 # REQUEST_CHANGES, never enables/disables auto-merge, and never merges.
@@ -39,8 +40,41 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # Skip all OCR activity when the pull request carries a hold label.
+      - name: Check for hold labels
+        id: label-check
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! blocked="$(jq -sr '
+            if length != 1 then error("expected one event payload") else .[0] end
+            | .pull_request.labels
+            | if type != "array" then error("missing pull request labels") else . end
+            | map(
+                if type == "object" and (.name | type) == "string" then .name
+                else error("invalid pull request label") end
+              )
+            | map(select(
+                (. | ascii_downcase | gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $label
+                | $label == "hold" or $label == "do-not-merge"
+              ))
+            | join(", ")
+          ' "$GITHUB_EVENT_PATH")"; then
+            echo "::error::Unable to read pull request labels from the event payload."
+            exit 1
+          fi
+
+          if [[ -n "$blocked" ]]; then
+            echo "skip=true" >>"$GITHUB_OUTPUT"
+            printf 'Skipping OCR review: pull request has label(s): %s\n' "$blocked"
+          else
+            echo "skip=false" >>"$GITHUB_OUTPUT"
+          fi
+
       - name: Run OpenCodeReview
         id: ocr
+        if: steps.label-check.outputs.skip == 'false'
         # Pinned v1.11.2 (5cf97d0d) shipped the `auth_token_cmd` deferred
         # LLM-auth mechanism (alibaba/open-code-review#1051, 2026-08-25) but
         # never wired OCR_LLM_TOKEN into the "Run OpenCodeReview" step's own
@@ -77,7 +111,7 @@ jobs:
       # only; workflow edits need human review (CODEOWNERS / the hold label)
       # — do not switch this workflow to pull_request_target.
       - name: Checkout merge-hold script from the base commit
-        if: success() && steps.ocr.outputs.comments_total == '0'
+        if: success() && steps.label-check.outputs.skip == 'false' && steps.ocr.outputs.comments_total == '0'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # BASE commit, never the PR head: the PR must not be able to edit
@@ -90,7 +124,7 @@ jobs:
 
       - name: Check merge hold (labels / human-disabled auto-merge)
         id: hold
-        if: success() && steps.ocr.outputs.comments_total == '0'
+        if: success() && steps.label-check.outputs.skip == 'false' && steps.ocr.outputs.comments_total == '0'
         timeout-minutes: 3
         shell: bash
         env:
