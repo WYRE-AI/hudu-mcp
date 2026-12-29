@@ -1,0 +1,45 @@
+name: Hold Label Guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: hold-label-guard-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  hold-label-guard:
+    name: Hold Label Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check for hold labels
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! blocked="$(jq -sr '
+            if length != 1 then error("expected one event payload") else .[0] end
+            | .pull_request.labels
+            | if type != "array" then error("missing pull request labels") else . end
+            | map(
+                if type == "object" and (.name | type) == "string" then .name
+                else error("invalid pull request label") end
+              )
+            | map(select(
+                (. | ascii_downcase | gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $label
+                | $label == "hold" or $label == "do-not-merge"
+              ))
+            | join(", ")
+          ' "$GITHUB_EVENT_PATH")"; then
+            echo "::error::Unable to read pull request labels from the event payload."
+            exit 1
+          fi
+
+          if [[ -n "$blocked" ]]; then
+            printf '::error title=Hold Label Guard::Pull request is blocked by label(s): %s. Remove these labels before merging.\n' "$blocked"
+            exit 1
+          fi
+          echo "No blocking labels found."
