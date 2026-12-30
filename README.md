@@ -51,9 +51,9 @@ every `/mcp` request with `X-Gateway-S2S`. This is the supported production path
 Set `MCP_TRANSPORT=http` and provide a real `CONDUIT_S2S_SECRET` (generate one
 with `openssl rand -hex 32`). Choose `AUTH_MODE=gateway` for per-request Hudu
 credentials or `AUTH_MODE=env` (the default) for local configuration.
-The HTTP server refuses to start with a missing or placeholder secret.
+The HTTP server requires at least 32 characters after trimming surrounding whitespace.
 For local development only, `MCP_ALLOW_INSECURE_DEV=1` permits an empty secret
-and binds the listener to `127.0.0.1`. Placeholders are always rejected.
+and binds the listener to `127.0.0.1`. Short non-empty secrets and placeholders are always rejected.
 
 ### Self-hosted Cloudflare Worker (not supported for production)
 
@@ -108,7 +108,7 @@ reads the token from `NODE_AUTH_TOKEN`, so no further config is needed.
 | `HUDU_AUTH_MODE` | No | auto-detected | Explicitly force `api_key` or `oauth`. Overrides the auto-detection below. |
 | `MCP_TRANSPORT` | No | `stdio` | Transport type: `stdio` or `http` |
 | `AUTH_MODE` | No | `env` | `env` reads `HUDU_*` from the environment. `gateway` requires `X-Hudu-Base-URL` and `X-Hudu-API-Key` on each `/mcp` request and does not fall back to those variables. |
-| `CONDUIT_S2S_SECRET` | Yes for HTTP | - | Service-to-service secret. HTTP logs an error and exits non-zero when this is empty or a known placeholder (`changeme`, `secret`, `replace-me`, `your-s2s-secret`, and the other example values). Generate one with `openssl rand -hex 32`. Never commit a real value. The value is never logged. |
+| `CONDUIT_S2S_SECRET` | Yes for HTTP | - | Service-to-service secret. HTTP logs an error and exits non-zero when this is empty, shorter than 32 characters after trimming, or a known placeholder (`changeme`, `secret`, `replace-me`, `your-s2s-secret`, and the other example values). Generate one with `openssl rand -hex 32`. Never commit a real value. The value is never logged. |
 | `MCP_ALLOW_INSECURE_DEV` | No | - | Set to exactly `1` only for local development to start HTTP without `CONDUIT_S2S_SECRET`. The process logs a warning, does not enforce `X-Gateway-S2S`, and binds `127.0.0.1` only. A non-loopback `MCP_HTTP_HOST` is ignored and the override is logged. A known placeholder secret still refuses to start. |
 | `MCP_HTTP_PORT` | No | `8080` | HTTP server port (when using `http` transport) |
 | `MCP_HTTP_HOST` | No | `127.0.0.1` | Bind address when a real `CONDUIT_S2S_SECRET` is set. The container image sets `0.0.0.0`. Without a real secret the listener is forced to `127.0.0.1`. |
