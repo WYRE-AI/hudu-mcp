@@ -42,7 +42,8 @@ MCP (Model Context Protocol) server for [Hudu](https://www.huduapp.com/) IT docu
 ### Behind Conduit (supported)
 
 Conduit runs `hudu-mcp` as a container sidecar and calls it through the Conduit
-gateway. The sidecar receives its own `CONDUIT_S2S_SECRET`. The gateway signs
+gateway. Behind Conduit, `CONDUIT_S2S_SECRET` is the per-vendor key Conduit
+issues, not a shared master secret. The gateway signs
 every `/mcp` request with `X-Gateway-S2S`. This is the supported production path.
 
 ### Self-hosted Node container (supported, with S2S)
@@ -59,16 +60,16 @@ and binds the listener to `127.0.0.1`. Placeholders are always rejected.
 [`wrangler.json`](wrangler.json) points to [`src/worker.ts`](src/worker.ts).
 Set `CONDUIT_S2S_SECRET` as a Worker secret. Every `/mcp` request in either
 auth mode requires a valid `X-Gateway-S2S` header signed with that secret,
-except for `OPTIONS` preflight (204). A missing or placeholder secret returns
-503. A missing, invalid, or expired signature returns 401. The `/health` and
-`/healthz` probes stay open.
+except for `OPTIONS` preflight (204). A missing secret, a placeholder, or a secret
+shorter than 32 characters returns 503. A missing, invalid, or expired signature
+returns 401. The `/health` and `/healthz` probes stay open.
 
 - `AUTH_MODE=env` (default) reads `HUDU_BASE_URL` and `HUDU_API_KEY` from Worker
   bindings. `AUTH_MODE=gateway` requires `X-Hudu-Base-URL` and `X-Hudu-API-Key` headers.
 - `CORS_ALLOWED_ORIGINS` accepts comma-separated exact origins. By default the
   Worker sends no `Access-Control-Allow-Origin` header.
 - `MCP_ALLOW_INSECURE_DEV=1` permits unsigned requests with an empty secret
-  for local development only. It never permits placeholders.
+  for local development only. It never permits placeholders or short non-empty secrets.
 - `LOG_LEVEL`, `MCP_SERVER_NAME`, and `MCP_SERVER_VERSION` are optional.
 
 The Deploy to Cloudflare button has been removed because the deployment flow
@@ -214,7 +215,7 @@ first time it's launched:
 
 ### HTTP Transport
 
-`/health` stays unauthenticated and does not read credentials.
+`/health` is a health check (no credentials required) and does not read credentials.
 
 ```bash
 CONDUIT_S2S_SECRET="$CONDUIT_S2S_SECRET" \

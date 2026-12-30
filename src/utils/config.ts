@@ -95,7 +95,10 @@ export function loadEnvironmentConfig(): EnvironmentConfig {
     throw new Error(`Invalid MCP_TRANSPORT value: "${transportType}". Must be "stdio" or "http".`);
   }
 
-  const authMode = (process.env.AUTH_MODE as AuthMode) || 'env';
+  const authMode = process.env.AUTH_MODE || 'env';
+  if (transportType === 'http' && authMode !== 'env' && authMode !== 'gateway') {
+    throw new Error('Invalid AUTH_MODE: expected "env" or "gateway".');
+  }
 
   const huduConfig: { baseUrl?: string; apiKey?: string; mode?: HuduAuthMode } = {};
 
@@ -132,7 +135,7 @@ export function loadEnvironmentConfig(): EnvironmentConfig {
       format: (process.env.LOG_FORMAT as 'json' | 'simple') || 'simple'
     },
     auth: {
-      mode: authMode
+      mode: authMode === 'gateway' ? 'gateway' : 'env'
     }
   };
 }

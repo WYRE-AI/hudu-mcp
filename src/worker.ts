@@ -9,7 +9,7 @@
  *
  * Every /mcp request except OPTIONS preflight requires X-Gateway-S2S signed
  * with CONDUIT_S2S_SECRET. For local development only, MCP_ALLOW_INSECURE_DEV=1
- * permits an empty secret. Known placeholders are always refused.
+ * permits an empty secret. Placeholders and non-empty secrets under 32 characters are refused.
  *
  * AUTH_MODE selects the Hudu credentials after signature verification:
  * 1. Gateway headers (when AUTH_MODE=gateway):
@@ -45,6 +45,8 @@ export interface Env {
   MCP_SERVER_VERSION?: string;
 }
 
+const MIN_S2S_SECRET_LENGTH = 32;
+
 // Keep in sync with the Node HTTP entry in mcp/server.ts.
 const KNOWN_PLACEHOLDER_SECRETS = new Set([
   'replace-with-a-real-secret',
@@ -79,6 +81,9 @@ function withCors(res: Response, origin: string | null, allowedOrigins?: string)
   headers.delete('Access-Control-Allow-Origin');
   if (origin && origin !== '*' && allowedOrigins?.split(',').some(entry => entry.trim() === origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
+  }
+  const variesByOrigin = headers.get('Vary')?.split(',').some(name => name.trim().toLowerCase() === 'origin');
+  if (allowedOrigins && !variesByOrigin) {
     headers.append('Vary', 'Origin');
   }
   return new Response(res.body, {
@@ -90,9 +95,13 @@ function withCors(res: Response, origin: string | null, allowedOrigins?: string)
 
 async function handleMcp(request: Request, env: Env): Promise<Response> {
   const secret = env.CONDUIT_S2S_SECRET?.trim();
-  const insecureDev = !secret && env.MCP_ALLOW_INSECURE_DEV === '1';
-  if (!insecureDev && (!secret || KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase()))) {
+  if (!secret && env.MCP_ALLOW_INSECURE_DEV !== '1') {
     return json({ error: 'CONDUIT_S2S_SECRET is not configured with a real secret.' }, 503);
+  }
+  if (secret && (secret.length < MIN_S2S_SECRET_LENGTH || KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase()))) {
+    return json({
+      error: `CONDUIT_S2S_SECRET must be a non-placeholder secret of at least ${MIN_S2S_SECRET_LENGTH} characters.`,
+    }, 503);
   }
   if (secret && !verifyS2sHeader(request.headers.get(S2S_HEADER) ?? undefined, secret)) {
     return json({
@@ -100,12 +109,15 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
     }, 401);
   }
 
-  const isGatewayMode = (env.AUTH_MODE ?? 'env') === 'gateway';
+  const authMode = env.AUTH_MODE || 'env';
+  if (authMode !== 'env' && authMode !== 'gateway') {
+    return json({ error: 'Invalid AUTH_MODE: expected "env" or "gateway".' }, 400);
+  }
 
   let baseUrl: string | undefined;
   let apiKey: string | undefined;
 
-  if (isGatewayMode) {
+  if (authMode === 'gateway') {
     baseUrl = request.headers.get('x-hudu-base-url') ?? undefined;
     apiKey = request.headers.get('x-hudu-api-key') ?? undefined;
     if (!baseUrl || !apiKey) {

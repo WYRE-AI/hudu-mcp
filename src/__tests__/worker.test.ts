@@ -104,6 +104,16 @@ describe('Cloudflare Worker entrypoint', () => {
     expect(body.result?.content?.[0]?.text).toMatch(/credentials/i);
   });
 
+  it('serves signed gateway requests with both credential headers', async () => {
+    const res = await mcp(
+      { jsonrpc: '2.0', id: 4, method: 'tools/list', params: {} },
+      { AUTH_MODE: 'gateway' },
+      { 'X-Hudu-Base-URL': 'https://docs.example.com', 'X-Hudu-API-Key': 'test-key' },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ result: { tools: expect.any(Array) } });
+  });
+
   it('rejects /mcp in gateway mode without credential headers', async () => {
     const res = await mcp(
       {

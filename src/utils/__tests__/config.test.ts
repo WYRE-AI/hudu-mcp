@@ -53,6 +53,17 @@ describe('loadEnvironmentConfig — Hudu auth mode wiring', () => {
     }
   }
 
+  it('rejects an unknown AUTH_MODE at HTTP startup', () => {
+    expect(() => withEnv({ MCP_TRANSPORT: 'http', AUTH_MODE: 'gatway' }, loadEnvironmentConfig))
+      .toThrow('Invalid AUTH_MODE: expected "env" or "gateway".');
+  });
+
+  it.each([undefined, '', 'env', 'gateway'])('loads HTTP configuration for AUTH_MODE %s', (mode) => {
+    const overrides = mode === undefined ? {} : { AUTH_MODE: mode };
+    const config = withEnv({ MCP_TRANSPORT: 'http', ...overrides }, loadEnvironmentConfig);
+    expect(config.auth.mode).toBe(mode || 'env');
+  });
+
   it('sets hudu.mode = "api_key" by default when HUDU_API_KEY is present (existing users unaffected)', () => {
     const config = withEnv({ HUDU_API_KEY: 'k', HUDU_BASE_URL: 'https://docs.example.com' }, loadEnvironmentConfig);
     expect(config.hudu.mode).toBe('api_key');
