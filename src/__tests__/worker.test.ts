@@ -6,9 +6,11 @@
  * transport the Worker uses in production.
  */
 
+import { createHmac } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import worker, { type Env } from '../worker.js';
 
+const secret = 'worker-test-signing-key-for-hudu-mcp';
 const MCP_HEADERS = {
   Accept: 'application/json, text/event-stream',
   'Content-Type': 'application/json',
@@ -19,13 +21,15 @@ async function mcp(
   env: Env = {},
   headers: Record<string, string> = {},
 ): Promise<Response> {
+  const timestamp = `t=${Math.floor(Date.now() / 1000)}`;
+  const hmac = createHmac('sha256', secret).update(timestamp).digest('hex');
   return worker.fetch(
     new Request('http://worker.local/mcp', {
       method: 'POST',
-      headers: { ...MCP_HEADERS, ...headers },
+      headers: { ...MCP_HEADERS, 'X-Gateway-S2S': `${timestamp},v1=${hmac}`, ...headers },
       body: JSON.stringify(body),
     }),
-    env,
+    { CONDUIT_S2S_SECRET: secret, ...env },
   );
 }
 
@@ -42,7 +46,7 @@ describe('Cloudflare Worker entrypoint', () => {
       {},
     );
     expect(res.status).toBe(204);
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 
   it('404s unknown paths', async () => {
@@ -111,5 +115,6 @@ describe('Cloudflare Worker entrypoint', () => {
       { AUTH_MODE: 'gateway' },
     );
     expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ error: 'Missing credentials' });
   });
 });

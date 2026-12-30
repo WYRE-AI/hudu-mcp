@@ -1,0 +1,96 @@
+import { createHmac } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import * as workerServer from '../mcp/worker-server.js';
+import worker, { type Env } from '../worker.js';
+
+const secret = 'worker-test-signing-key-for-hudu-mcp';
+const configured = { CONDUIT_S2S_SECRET: secret };
+const origin = 'https://client.example';
+const acao = 'Access-Control-Allow-Origin';
+
+function sign(key = secret, age = 0): string {
+  const timestamp = `t=${Math.floor(Date.now() / 1000) - age}`;
+  const hmac = createHmac('sha256', key).update(timestamp).digest('hex');
+  return `${timestamp},v1=${hmac}`;
+}
+
+function post(env: Env, signature?: string): Promise<Response> {
+  return worker.fetch(new Request('https://worker.local/mcp', {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      Accept: 'application/json, text/event-stream',
+      'Content-Type': 'application/json',
+      ...(signature && { 'X-Gateway-S2S': signature }),
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+  }), env);
+}
+
+describe('Worker gateway signing', () => {
+  it('refuses an unconfigured request before creating the MCP server', async () => {
+    const factory = vi.spyOn(workerServer, 'createWorkerMcpServer');
+    try {
+      const res = await post({});
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: expect.stringContaining('CONDUIT_S2S_SECRET') });
+      expect(factory).not.toHaveBeenCalled();
+    } finally {
+      factory.mockRestore();
+    }
+  });
+
+  it('allows an absent secret for local development only', async () => {
+    expect((await post({ MCP_ALLOW_INSECURE_DEV: '1' })).status).toBe(200);
+    expect((await post({ MCP_ALLOW_INSECURE_DEV: 'true' })).status).toBe(503);
+    expect((await post({ ...configured, MCP_ALLOW_INSECURE_DEV: '1' })).status).toBe(401);
+  });
+
+  it('rejects placeholders even in development', async () => {
+    const res = await post({ CONDUIT_S2S_SECRET: ' ChangeMe ', MCP_ALLOW_INSECURE_DEV: '1' });
+    expect(res.status).toBe(503);
+  });
+
+  it.each([undefined, 'env', 'gateway'])('checks signatures before credentials in mode %s', async (AUTH_MODE) => {
+    for (const signature of [undefined, sign('wrong-key'), sign(secret, 600)]) {
+      const res = await post({ ...configured, AUTH_MODE }, signature);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({
+        error: 'Missing or invalid X-Gateway-S2S header: this endpoint only accepts requests signed by the gateway.',
+      });
+    }
+  });
+
+  it('serves a signed request after trimming the secret', async () => {
+    const res = await post({ CONDUIT_S2S_SECRET: `  ${secret}  ` }, sign());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ result: { tools: expect.any(Array) } });
+  });
+});
+
+describe('Worker CORS', () => {
+  it.each([
+    [undefined, null],
+    ['*', null],
+    ['https://client.example.org', null],
+    ['https://other.example, https://client.example ', origin],
+  ] as const)(
+    'applies the exact origin list %s to every route',
+    async (CORS_ALLOWED_ORIGINS, expected) => {
+      const env = { ...configured, CORS_ALLOWED_ORIGINS };
+      const fetchPath = (path: string, method = 'GET') => worker.fetch(
+        new Request(`https://worker.local${path}`, { method, headers: { Origin: origin } }),
+        env,
+      );
+      const responses = await Promise.all([
+        fetchPath('/health'), fetchPath('/healthz'), fetchPath('/mcp', 'OPTIONS'),
+        post(env, sign()), post(env), fetchPath('/unknown'),
+      ]);
+      expect(responses.map(res => res.status)).toEqual([200, 200, 204, 200, 401, 404]);
+      for (const res of responses) {
+        expect(res.headers.get(acao)).toBe(expected);
+        if (expected) expect(res.headers.get('Vary')).toContain('Origin');
+      }
+    },
+  );
+});
