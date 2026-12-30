@@ -43,6 +43,7 @@
 
 ### Changed
 
+- Require a valid X-Gateway-S2S header on the Cloudflare Workers /mcp route by default; refuse requests when CONDUIT_S2S_SECRET is unset unless MCP_ALLOW_INSECURE_DEV=1. Restrict CORS: no Access-Control-Allow-Origin by default, optional CORS_ALLOWED_ORIGINS allowlist. README: corrected Workers notes, removed the Workers deploy button, added Deployment models.
 - **npm package:** the package is now scoped to `@wyre-technology/hudu-mcp` and is
   published to the **GitHub Packages** npm registry (`https://npm.pkg.github.com`)
   on each release. The previous unscoped name (`hudu-mcp`) was never published. The

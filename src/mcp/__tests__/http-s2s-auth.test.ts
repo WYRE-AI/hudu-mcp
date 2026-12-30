@@ -31,7 +31,7 @@ import { HuduMcpServer } from '../server.js';
 import { Logger } from '../../utils/logger.js';
 import { loadEnvironmentConfig, mergeWithMcpConfig } from '../../utils/config.js';
 
-const S2S_SECRET = 's2s-do-not-log-7f3a';
+const S2S_SECRET = 'hudu-http-test-s2s-do-not-log-7f3a';
 const ENV_BASE_URL = 'https://env.example.test';
 const ENV_API_KEY = 'env-api-key-must-not-be-used';
 
@@ -341,7 +341,7 @@ describe('HTTP /mcp authentication', () => {
         method: 'POST',
         path: '/mcp',
         headers: mcpHeaders({
-          'x-gateway-s2s': mintS2sHeader('wrong-secret'),
+          'x-gateway-s2s': mintS2sHeader('wrong-' + S2S_SECRET),
           'x-hudu-base-url': 'https://header.example.test',
           'x-hudu-api-key': 'header-api-key',
         }),

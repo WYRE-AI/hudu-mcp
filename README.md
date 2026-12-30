@@ -30,22 +30,54 @@ MCP (Model Context Protocol) server for [Hudu](https://www.huduapp.com/) IT docu
 >    ([classic token](https://github.com/settings/tokens/new?scopes=read:packages&description=hudu-mcp%20deploy)).
 >    Any GitHub account works — you do **not** need to be a member of the
 >    `wyre-technology` org to read its public packages.
-> 2. Add it as a build variable when prompted by the deploy flow:
->    - **DigitalOcean App Platform** → set an encrypted env var named **`NODE_AUTH_TOKEN`**
->      with scope **Build Time** to your PAT (the `Dockerfile` reads it via
->      `ARG NODE_AUTH_TOKEN` to authenticate `npm ci`).
->    - **Cloudflare Workers** → set a build variable named **`NODE_AUTH_TOKEN`** to your PAT
->      (Workers → Settings → Build → Variables and Secrets).
+> 2. On DigitalOcean App Platform, set `NODE_AUTH_TOKEN` to your PAT as an
+>    encrypted **Build Time** variable. The Dockerfile uses it for `npm ci`.
+> 3. Set `CONDUIT_S2S_SECRET` as an encrypted runtime variable and configure
+>    the calling gateway to sign requests with the same secret.
 
 [![Deploy to DO](https://www.deploytodo.com/do-btn-blue.svg)](https://cloud.digitalocean.com/apps/new?repo=https://github.com/WYRE-AI/hudu-mcp/tree/main)
 
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/WYRE-AI/hudu-mcp)
+## Deployment models
 
-> [!NOTE]
-> The DigitalOcean target builds the full Docker image and runs the complete MCP
-> server over HTTP — this is the recommended path for operators. This repo does not
-> ship a `wrangler.json`/Workers entrypoint, so for a self-hosted server prefer
-> DigitalOcean or the prebuilt container image (`ghcr.io/wyre-ai/hudu-mcp`).
+### Behind Conduit (supported)
+
+Conduit runs `hudu-mcp` as a container sidecar and calls it through the Conduit
+gateway. Behind Conduit, `CONDUIT_S2S_SECRET` is the per-vendor key Conduit
+issues, not a shared master secret. The gateway signs
+every `/mcp` request with `X-Gateway-S2S`. This is the supported production path.
+
+### Self-hosted Node container (supported, with S2S)
+
+Set `MCP_TRANSPORT=http` and provide a real `CONDUIT_S2S_SECRET` (generate one
+with `openssl rand -hex 32`). Choose `AUTH_MODE=gateway` for per-request Hudu
+credentials or `AUTH_MODE=env` (the default) for local configuration.
+The HTTP server refuses to start with a missing or placeholder secret.
+For local development only, `MCP_ALLOW_INSECURE_DEV=1` permits an empty secret
+and binds the listener to `127.0.0.1`. Placeholders are always rejected.
+
+### Self-hosted Cloudflare Worker (not supported for production)
+
+[`wrangler.json`](wrangler.json) points to [`src/worker.ts`](src/worker.ts).
+Set `CONDUIT_S2S_SECRET` as a Worker secret. Every `/mcp` request in either
+auth mode requires a valid `X-Gateway-S2S` header signed with that secret,
+except for `OPTIONS` preflight (204). A missing secret, a placeholder, or a secret
+shorter than 32 characters returns 503. A missing, invalid, or expired signature
+returns 401. The `/health` and `/healthz` probes stay open.
+
+- `AUTH_MODE=env` (default) reads `HUDU_BASE_URL` and `HUDU_API_KEY` from Worker
+  bindings. `AUTH_MODE=gateway` requires `X-Hudu-Base-URL` and `X-Hudu-API-Key` headers.
+- `CORS_ALLOWED_ORIGINS` accepts comma-separated exact origins. By default the
+  Worker sends no `Access-Control-Allow-Origin` header.
+- `MCP_ALLOW_INSECURE_DEV=1` permits unsigned requests with an empty secret
+  for local development only. It never permits placeholders or short non-empty secrets.
+- `LOG_LEVEL`, `MCP_SERVER_NAME`, and `MCP_SERVER_VERSION` are optional.
+
+The Deploy to Cloudflare button has been removed because the deployment flow
+does not prompt for `CONDUIT_S2S_SECRET`.
+
+### Durable Objects
+
+This repo does not ship a Durable Object entry.
 
 ## Installation
 
@@ -183,7 +215,7 @@ first time it's launched:
 
 ### HTTP Transport
 
-`/health` stays unauthenticated and does not read credentials.
+`/health` is a health check (no credentials required) and does not read credentials.
 
 ```bash
 CONDUIT_S2S_SECRET="$CONDUIT_S2S_SECRET" \
